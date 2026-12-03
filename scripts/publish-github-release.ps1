@@ -25,7 +25,7 @@ if (-not (Test-Path -LiteralPath $relDir)) {
 
 Write-Host '=== 1. Pre-Upload Security & Secret Scan ==='
 $env:SPB_SCAN_ROOT = $root
-& $py -c '
+$scanScript = @'
 import os, re, subprocess, sys
 from pathlib import Path
 
@@ -56,7 +56,8 @@ for rel in files:
             print(f"BLOCKED: secret/user-path pattern in {rel}: {m.group(0)[:20]}...")
             sys.exit(1)
 print(f"Security scan OK across {len(files)} tracked files.")
-'
+'@
+$scanScript | & $py -
 if ($LASTEXITCODE -ne 0) { throw 'Pre-upload security scan failed!' }
 
 Write-Host "=== 2. Push Git Branch & Tag ($tag) ==="

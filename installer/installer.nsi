@@ -83,6 +83,10 @@ Section "Install"
   SetShellVarContext all
   SetOutPath "$INSTDIR"
 
+  ; Ensure any running SSH Proxy Bridge instance is stopped before replacing files on upgrade.
+  ExecWait 'cmd.exe /C taskkill /F /IM "${APP_EXE}" >NUL 2>&1'
+  Sleep 500
+
   ; Remove previous _internal runtime directory to avoid stale files on upgrade.
   RMDir /r "$INSTDIR\_internal"
 
@@ -118,6 +122,9 @@ SectionEnd
 Section "Uninstall"
   SetRegView 64
   SetShellVarContext all
+
+  ExecWait 'cmd.exe /C taskkill /F /IM "${APP_EXE}" >NUL 2>&1'
+  Sleep 500
 
   ; Strictly remove only installed application files and shortcuts.
   ; NEVER delete %APPDATA%\SSHProxyBridge (user profiles, known_hosts, backups, release archives).

@@ -280,9 +280,10 @@ def compute_file_hashes(file_path: Path | str) -> dict:
 def parse_checksum_content(content: str, target_file_name: str) -> str | None:
     if not isinstance(content, str) or not content.strip():
         return None
+    content = content.lstrip("\ufeff")
     target_lower = Path(target_file_name).name.lower()
     for raw_line in content.splitlines():
-        line = raw_line.strip()
+        line = raw_line.lstrip("\ufeff").strip()
         if not line or line.startswith("#"):
             continue
         match = CHECKSUM_LINE_RE.match(line)
@@ -299,7 +300,7 @@ def parse_checksum_file(checksum_path: Path, target_file_name: str) -> str | Non
     if not checksum_path.is_file():
         return None
     try:
-        return parse_checksum_content(checksum_path.read_text(encoding="utf-8"), target_file_name)
+        return parse_checksum_content(checksum_path.read_text(encoding="utf-8-sig"), target_file_name)
     except Exception:
         return None
 
@@ -307,6 +308,7 @@ def parse_checksum_file(checksum_path: Path, target_file_name: str) -> str | Non
 def parse_latest_yml(yml_text: str) -> dict | None:
     if not isinstance(yml_text, str) or not yml_text.strip():
         return None
+    yml_text = yml_text.lstrip("\ufeff")
     ver_m = re.search(r"^version:\s*['\"]?([^\r\n'\"]+)['\"]?", yml_text, re.MULTILINE)
     path_m = re.search(r"^path:\s*['\"]?([^\r\n'\"]+)['\"]?", yml_text, re.MULTILINE)
     sha512_m = re.search(r"^sha512:\s*['\"]?([A-Za-z0-9+/=]{60,120})['\"]?", yml_text, re.MULTILINE)
@@ -475,7 +477,7 @@ def check_updates(
                         max_bytes=64 * 1024,
                         allow_loopback_mock=use_mock,
                         must_match_repo_prefix=not use_mock,
-                    ).decode("utf-8", errors="replace")
+                    ).decode("utf-8-sig", errors="replace")
                     expected_sha256 = parse_checksum_content(raw_sha256_text, best["installerName"])
                 if best["latestYmlUrl"]:
                     raw_latest_yml_text = fetch_trusted_bytes(
@@ -484,7 +486,7 @@ def check_updates(
                         max_bytes=64 * 1024,
                         allow_loopback_mock=use_mock,
                         must_match_repo_prefix=not use_mock,
-                    ).decode("utf-8", errors="replace")
+                    ).decode("utf-8-sig", errors="replace")
                     latest_meta = parse_latest_yml(raw_latest_yml_text)
 
                 remote_latest = {

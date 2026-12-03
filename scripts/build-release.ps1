@@ -132,8 +132,9 @@ try {
   $sha512Alg.Dispose()
 }
 
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $destLatestYml = Join-Path $releaseDir 'latest.yml'
-@"
+$latestYmlContent = @"
 version: $version
 files:
   - url: $installerName
@@ -142,13 +143,12 @@ files:
 path: $installerName
 sha512: $sha512
 releaseDate: '$buildDate'
-"@ | Set-Content -Path $destLatestYml -Encoding UTF8
+"@
+[System.IO.File]::WriteAllText($destLatestYml, $latestYmlContent, $utf8NoBom)
 
 $ymlSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $destLatestYml).Hash.ToLower()
-@(
-  "$hash  $installerName",
-  "$ymlSha256  latest.yml"
-) | Set-Content -Path (Join-Path $releaseDir 'SHA256SUMS.txt') -Encoding UTF8
+$sumsContent = "$hash  $installerName`n$ymlSha256  latest.yml`n"
+[System.IO.File]::WriteAllText((Join-Path $releaseDir 'SHA256SUMS.txt'), $sumsContent, $utf8NoBom)
 
 @"
 # SSH Proxy Bridge v$version Release Notes

@@ -134,7 +134,8 @@ def test_parsers_and_local_verification(tmp_path):
     (tmp_path / "latest.yml").write_text(yml, encoding="utf-8")
 
     assert parse_checksum_content((tmp_path / "SHA256SUMS.txt").read_text(encoding="utf-8"), exe.name) == hashes["sha256"]
-    parsed_yml = parse_latest_yml(yml)
+    assert parse_checksum_content("\ufeff" + f"{hashes['sha256']}  {exe.name}\n", exe.name) == hashes["sha256"]
+    parsed_yml = parse_latest_yml("\ufeff" + yml)
     assert parsed_yml["version"] == "1.0.0" and parsed_yml["sha512"] == hashes["sha512"]
 
     verified = verify_local_installer(exe)

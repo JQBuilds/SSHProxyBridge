@@ -30,7 +30,8 @@ import os, re, subprocess, sys
 from pathlib import Path
 
 repo = Path(os.environ["SPB_SCAN_ROOT"])
-files = subprocess.check_output(["git", "-C", str(repo), "ls-files"], text=True, encoding="utf-8").splitlines()
+raw_files = subprocess.check_output(["git", "-C", str(repo), "-c", "core.quotepath=false", "ls-files", "-z"]).decode("utf-8")
+files = [f for f in raw_files.split("\0") if f]
 bad_ext = {".sqlite", ".sqlite3", ".dpapi", ".jsonl", ".log", ".bak", ".key", ".pem", ".pfx", ".exe", ".zip"}
 bad = [f for f in files if any(f.lower().endswith(e) for e in bad_ext) or ".env" in f.lower()]
 if bad:

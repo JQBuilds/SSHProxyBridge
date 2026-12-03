@@ -1,5 +1,6 @@
 ﻿param(
   [switch]$SkipInstallDeps,
+  [switch]$SkipPyInstaller,
   [string]$NsisPath = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -38,23 +39,31 @@ $buildInfo = [ordered]@{
 $buildInfo | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $root 'build-info.json') -Encoding UTF8
 
 # 2. Build self-contained PyInstaller onedir app bundle
-Write-Host '--- Building PyInstaller onedir bundle ---'
 $stageDist = Join-Path $root 'build\installer-stage'
 $stageWork = Join-Path $root 'build\installer-work'
-if (Test-Path -LiteralPath $stageDist) { Remove-Item -Recurse -Force -LiteralPath $stageDist }
-
-$origPath = $env:PATH
-try {
-  $basePy = (& $taskPython -c 'import sys; print(sys.base_prefix)').Trim()
-  $env:PATH = "$root\.venv-desktop\Scripts;$basePy;$env:SystemRoot\System32;$env:SystemRoot"
-  & $taskPython -m PyInstaller --noconfirm --clean --distpath $stageDist --workpath $stageWork (Join-Path $root 'bridge_installer.spec')
-  if ($LASTEXITCODE -ne 0) { throw 'PyInstaller packaging failed.' }
-} finally {
-  $env:PATH = $origPath
-}
-
 $stageAppDir = Join-Path $stageDist 'SSH Proxy Bridge'
 $builtExe = Join-Path $stageAppDir 'SSH Proxy Bridge.exe'
+
+if (-not $SkipPyInstaller) {
+  Write-Host '--- Building PyInstaller onedir bundle ---'
+  if (Test-Path -LiteralPath $stageDist) { Remove-Item -Recurse -Force -LiteralPath $stageDist }
+
+  $origPath = $env:PATH
+  try {
+    $basePy = (& $taskPython -c 'import sys; print(sys.base_prefix)').Trim()
+    $env:PATH = "$root\.venv-desktop\Scripts;$basePy;$env:SystemRoot\System32;$env:SystemRoot"
+    & $taskPython -m PyInstaller --noconfirm --clean --distpath $stageDist --workpath $stageWork (Join-Path $root 'bridge_installer.spec')
+    if ($LASTEXITCODE -ne 0) { throw 'PyInstaller packaging failed.' }
+  } finally {
+    $env:PATH = $origPath
+  }
+} else {
+  $internalMeta = Join-Path $stageAppDir '_internal\build-info.json'
+  if (Test-Path -LiteralPath (Split-Path -Parent $internalMeta)) {
+    Copy-Item -LiteralPath (Join-Path $root 'build-info.json') -Destination $internalMeta -Force
+  }
+}
+
 if (-not (Test-Path -LiteralPath $builtExe)) { throw "Packaged executable missing: $builtExe" }
 
 # 3. Locate NSIS (makensis.exe)
@@ -113,9 +122,15 @@ $destInstaller = Join-Path $releaseDir $installerName
 Copy-Item -LiteralPath $builtInstaller -Destination $destInstaller -Force
 
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $destInstaller).Hash.ToLower()
-$bytes = [System.IO.File]::ReadAllBytes($destInstaller)
-$sha512 = [Convert]::ToBase64String([System.Security.Cryptography.SHA512]::HashData($bytes))
-$sizeBytes = $bytes.Length
+$sha512Alg = [System.Security.Cryptography.SHA512]::Create()
+$fs = [System.IO.File]::OpenRead($destInstaller)
+try {
+  $sizeBytes = $fs.Length
+  $sha512 = [Convert]::ToBase64String($sha512Alg.ComputeHash($fs))
+} finally {
+  $fs.Dispose()
+  $sha512Alg.Dispose()
+}
 
 $destLatestYml = Join-Path $releaseDir 'latest.yml'
 @"

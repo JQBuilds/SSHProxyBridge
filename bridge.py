@@ -62,6 +62,7 @@ class Profile:
     remote_port: int = 17890
     vscode_proxy: bool = False
     smart_routing: bool = True
+    stable_relay: bool = True
     direct_domains: str = DEFAULT_DIRECT_DOMAINS
 
     @property
@@ -88,6 +89,8 @@ class Profile:
             raise ValueError("VS Code / Codex 选项必须是开关值")
         if type(self.smart_routing) is not bool:
             raise ValueError("国内镜像直连选项必须是开关值")
+        if type(self.stable_relay) is not bool:
+            raise ValueError("固定代理入口选项必须是开关值")
         self.direct_domains = normalize_domains(self.direct_domains)
         if self.auth != "密码登录" and self.key_path and not Path(self.key_path).expanduser().is_file():
             raise ValueError("找不到选中的 SSH 私钥文件")
@@ -181,6 +184,8 @@ class Bridge:
         self.stop = threading.Event()
         self.monitor: threading.Thread | None = None
         self.forwarding = False
+        self.tunnel_port = 0
+        self.relay_active = False
         self.streams: set = set()
         self.stream_lock = threading.Lock()
         self.bytes_up = self.bytes_down = 0
@@ -302,7 +307,11 @@ class Bridge:
         # Files live in this SSH user's home; no sudo or system configuration.
         self.command('umask 077; mkdir -p "$HOME/.config/ssh-proxy-bridge"; chmod 700 "$HOME/.config/ssh-proxy-bridge"')
         with self.client.open_sftp() as sftp:
-            for local, remote in (("remote_hook.sh", "proxy.sh"), ("remote_control.sh", "control.sh")):
+            for local, remote in (
+                ("remote_hook.sh", "proxy.sh"),
+                ("remote_control.sh", "control.sh"),
+                ("remote_relay.py", "relay.py"),
+            ):
                 content = (ASSET_DIR / local).read_text(encoding="utf-8").replace("\r\n", "\n")
                 destination = posixpath.join(self.remote_base, remote)
                 temporary = destination + "." + self.token
@@ -332,26 +341,78 @@ class Bridge:
                 self.emit("log", "已添加 Bash 同步入口，并备份原 .bashrc。现有终端请使用界面的“复制终端同步命令”。")
 
     def _control(self, operation: str, token: str | None = None):
-        return self.command('sh "$HOME/.config/ssh-proxy-bridge/control.sh" ' +
-                            " ".join(shlex.quote(x) for x in (operation, token or self.token,
-                                str(self.profile.remote_port), self.profile.routing_domains)),
-                            timeout=HEARTBEAT_TIMEOUT if operation == "refresh" else 15)
+        args = [operation, token or self.token, str(self.profile.remote_port), self.profile.routing_domains]
+        if self.relay_active and self.tunnel_port:
+            args.append(str(self.tunnel_port))
+        return self.command(
+            'sh "$HOME/.config/ssh-proxy-bridge/control.sh" ' + " ".join(shlex.quote(x) for x in args),
+            timeout=HEARTBEAT_TIMEOUT if operation == "refresh" else 15,
+        )
+
+    def _editor_managers(self, sftp, home: str):
+        return (
+            RemoteVSCodeProxy(sftp, home, self.remote_base, self.token),
+            RemoteVSCodeProxy(
+                sftp,
+                home,
+                self.remote_base,
+                self.token,
+                server_dir=".antigravity-server",
+                journal_name="antigravity-proxy.json",
+                require_server_dir=True,
+            ),
+        )
 
     def _configure_vscode(self):
         with self.client.open_sftp() as sftp:
             home = posixpath.dirname(posixpath.dirname(self.remote_base))
-            RemoteVSCodeProxy(sftp, home, self.remote_base, self.token).apply(
-                self.profile.remote_port, self.profile.routing_domains)
-        self.emit("log", "已配置远程 VS Code / Codex 代理。请在远程 VS Code 执行 Developer: Reload Window（重载窗口）后登录。")
+            for manager in self._editor_managers(sftp, home):
+                manager.apply(self.profile.remote_port, self.profile.routing_domains)
+        self.emit("log", "已配置远程 VS Code / Codex / Antigravity 代理。首次启用请在远程编辑器重载窗口。")
 
     def _restore_vscode(self, force=False):
         if not self.remote_base:
             return
+        restored = False
         with self.client.open_sftp() as sftp:
             home = posixpath.dirname(posixpath.dirname(self.remote_base))
-            restored = RemoteVSCodeProxy(sftp, home, self.remote_base, self.token).restore(force=force)
+            for manager in self._editor_managers(sftp, home):
+                if manager.restore(force=force):
+                    restored = True
         if restored:
-            self.emit("log", "已恢复 VS Code 原代理设置，保留期间手动修改的配置。请重载远程 VS Code 窗口使恢复生效。")
+            self.emit("log", "已恢复远程编辑器原代理设置，保留期间手动修改的配置。")
+
+    def _relay_supported(self) -> bool:
+        if not self.profile or not self.profile.stable_relay or not self.remote_base:
+            return False
+        try:
+            return self.command("command -v python3 >/dev/null 2>&1 && echo OK", timeout=5).strip() == "OK"
+        except Exception:
+            return False
+
+    def _ensure_remote_relay(self, port: int) -> tuple[bool, str]:
+        try:
+            out = self.command(
+                f'python3 "$HOME/.config/ssh-proxy-bridge/relay.py" ensure {int(port)}',
+                timeout=10,
+            ).strip()
+        except Exception as exc:
+            return False, str(exc)
+        if out.startswith("OK "):
+            return True, out
+        return False, out or "relay_unavailable"
+
+    def _stop_remote_relay(self):
+        try:
+            if not self.remote_base or not self.connected:
+                return
+            self.command(
+                'if [ -f "$HOME/.config/ssh-proxy-bridge/relay.py" ] && command -v python3 >/dev/null 2>&1; then '
+                'python3 "$HOME/.config/ssh-proxy-bridge/relay.py" stop >/dev/null 2>&1 || true; fi',
+                timeout=8,
+            )
+        except Exception:
+            pass
 
     def enable(self):
         with self.lock:
@@ -365,11 +426,38 @@ class Bridge:
             transport = self.client.get_transport()
             requested_port = self.profile.remote_port
             claimed = False
+            self.relay_active = False
+            self.tunnel_port = 0
             try:
-                self._request_forward(transport)
-                # Detect sshd GatewayPorts=yes, which can force a wildcard bind.
-                self._verify_loopback_listener()
-                self._install()
+                if self._relay_supported():
+                    ephemeral = None
+                    try:
+                        ephemeral = self._forward_call(
+                            transport,
+                            lambda: transport.request_port_forward("127.0.0.1", 0, handler=self._accept),
+                        )
+                    except paramiko.SSHException as exc:
+                        if str(exc) == "TCP forwarding request denied":
+                            self.emit("log", "服务器限制了临时隧道端口，回退为直连隧道模式。")
+                        else:
+                            raise
+                    if isinstance(ephemeral, int) and 1024 <= ephemeral <= 65535:
+                        self.forwarding = True
+                        self.tunnel_port = ephemeral
+                        self._verify_loopback_listener(ephemeral)
+                        self._install()
+                        ok, detail = self._ensure_remote_relay(self.profile.remote_port)
+                        if ok:
+                            self.relay_active = True
+                        else:
+                            self._cancel_forward()
+                            self.emit("log", f"固定代理入口不可用（{detail}），已自动回退为直连隧道模式。")
+                if not self.relay_active:
+                    self._request_forward(transport)
+                    self.tunnel_port = self.profile.remote_port
+                    # Detect sshd GatewayPorts=yes, which can force a wildcard bind.
+                    self._verify_loopback_listener()
+                    self._install()
                 try:
                     self._control("on")
                 except RuntimeError as exc:
@@ -386,7 +474,16 @@ class Bridge:
                 if self.profile.remote_port != requested_port:
                     self.emit("remote_port", (self.profile.id, self.profile.remote_port))
                 self.emit("state", "enabled")
-                self.emit("log", f"代理已开启：服务器 127.0.0.1:{self.profile.remote_port} → 本机 {self.profile.proxy_host}:{self.profile.proxy_port}")
+                if self.relay_active:
+                    self.emit(
+                        "log",
+                        f"代理已开启（固定入口）：127.0.0.1:{self.profile.remote_port} → 隧道 {self.tunnel_port} → 本机 {self.profile.proxy_host}:{self.profile.proxy_port}",
+                    )
+                else:
+                    self.emit(
+                        "log",
+                        f"代理已开启：服务器 127.0.0.1:{self.profile.remote_port} → 本机 {self.profile.proxy_host}:{self.profile.proxy_port}",
+                    )
                 if self.profile.smart_routing:
                     self.emit("log", "自动分流已开启：直连名单中的国内镜像直接下载，其他地址使用代理；已有下载需重新启动。")
             except Exception:
@@ -402,6 +499,8 @@ class Bridge:
                 try:
                     self._cancel_forward()
                 finally:
+                    self.relay_active = False
+                    self.tunnel_port = 0
                     self.profile.remote_port = requested_port
                 raise
 
@@ -456,8 +555,9 @@ class Bridge:
         finally:
             timer.cancel()
 
-    def _listener_addresses(self, timeout=15):
-        port_hex = f"{self.profile.remote_port:04X}"
+    def _listener_addresses(self, timeout=15, port: int | None = None):
+        target_port = self.profile.remote_port if port is None else port
+        port_hex = f"{target_port:04X}"
         script = ('test -r /proc/net/tcp || { echo "Cannot verify loopback binding" >&2; exit 1; }; '
                   "awk '$4 == \"0A\" { print $2 }' /proc/net/tcp /proc/net/tcp6 2>/dev/null")
         return [item.rsplit(":", 1)[0] for item in self.command(script, timeout=timeout).splitlines()
@@ -483,8 +583,8 @@ class Bridge:
                 "DisableForwarding（no）、PermitListen（允许上述地址和端口），以及 Match 用户规则"
                 "和登录密钥的 restrict / no-port-forwarding / permitlisten 限制。")
 
-    def _verify_loopback_listener(self):
-        addresses = self._listener_addresses()
+    def _verify_loopback_listener(self, port: int | None = None):
+        addresses = self._listener_addresses(port=port)
         if not addresses or any(a.upper() not in ("0100007F", "00000000000000000000000001000000") for a in addresses):
             raise RuntimeError("服务器未将代理端口限制在回环地址。请管理员设置 GatewayPorts no 或 clientspecified 后重试。")
 
@@ -566,13 +666,16 @@ class Bridge:
 
     def _cancel_forward(self):
         if self.forwarding:
+            cancel_port = self.tunnel_port or (self.profile.remote_port if self.profile else 0)
             try:
-                if self.connected:
+                if self.connected and cancel_port:
                     transport = self.client.get_transport()
                     self._forward_call(transport, lambda: transport.cancel_port_forward(
-                        "127.0.0.1", self.profile.remote_port))
+                        "127.0.0.1", cancel_port))
             finally:
                 self.forwarding = False
+                self.relay_active = False
+                self.tunnel_port = 0
                 self._close_streams()
 
     def disable(self, force=True):
@@ -663,7 +766,8 @@ class Bridge:
 
     def _drop_connection(self):
         """Drop only this transport; keep credentials, owner and reconnect event."""
-        self.enabled = self.forwarding = False
+        self.enabled = self.forwarding = self.relay_active = False
+        self.tunnel_port = 0
         self._close_streams()
         if self.client:
             self.client.close()
@@ -724,6 +828,7 @@ class Bridge:
     def uninstall(self):
         with self.lock:
             self.disable(force=True)
+            self._stop_remote_relay()
             with self.client.open_sftp() as sftp:
                 bashrc = posixpath.join(posixpath.dirname(posixpath.dirname(self.remote_base)), ".bashrc")
                 with sftp.file(bashrc, "r") as stream:

@@ -18,6 +18,7 @@ datas = [
     ('assets/bridge-mark.png', 'assets'),
     ('remote_hook.sh', '.'),
     ('remote_control.sh', '.'),
+    ('remote_relay.py', '.'),
     ('mirrors_worker.py', '.'),
 ]
 for optional_file in ('build-info.json', 'LICENSE', 'CHANGELOG.md'):

@@ -216,3 +216,34 @@ def test_legacy_two_key_recovery_journal_still_restores(remote):
         'original': {key: {'present': False, 'value': None} for key in expected}}).encode()
     assert manager.restore(force=True)
     assert values(fs) == {} and JOURNAL not in fs.files
+
+
+def test_repeated_apply_and_restore_does_not_accumulate_blank_lines(remote):
+    fs, manager = remote
+    fs.files[SETTINGS] = b'{\n  "editor.fontSize": 14\n}\n'
+    for _ in range(10):
+        manager.apply(17890, '.modelscope.cn')
+        manager.restore()
+    final_text = fs.files[SETTINGS].decode('utf-8')
+    assert values(fs) == {'editor.fontSize': 14}
+    assert len(final_text.splitlines()) <= 4
+
+
+def test_antigravity_server_synced_only_when_directory_exists():
+    fs = SFTP({BASE + '/proxy.sh': b'# installed\n'})
+    ag = RemoteVSCodeProxy(
+        fs, HOME, BASE, 'owner1',
+        server_dir='.antigravity-server',
+        journal_name='antigravity-proxy.json',
+        require_server_dir=True,
+    )
+    assert ag.apply(17890, '.modelscope.cn') is False
+    assert HOME + '/.antigravity-server/data/Machine/settings.json' not in fs.files
+
+    # Once ~/.antigravity-server exists, apply and restore work identically to VS Code
+    fs.directories.add(HOME + '/.antigravity-server')
+    ag.apply(17890, '.modelscope.cn')
+    ag_settings = HOME + '/.antigravity-server/data/Machine/settings.json'
+    assert _document(fs.files[ag_settings].decode('utf-8'))[0]['http.proxy'] == 'http://127.0.0.1:17890'
+    assert ag.restore() is True
+    assert _document(fs.files[ag_settings].decode('utf-8'))[0] == {}

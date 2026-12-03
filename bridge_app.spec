@@ -10,7 +10,7 @@ runtime_names = ('VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'MSVCP140.dll',
 runtime = [(str(qt_dir / name), '.') for name in runtime_names if (qt_dir / name).is_file()]
 a = Analysis(
     ['app.py'], pathex=[], binaries=runtime,
-    datas=[('assets/bridge.ico', 'assets'), ('assets/bridge-mark.png', 'assets'), ('remote_hook.sh', '.'), ('remote_control.sh', '.'), ('mirrors_worker.py', '.')],
+    datas=[('assets/bridge.ico', 'assets'), ('assets/bridge-mark.png', 'assets'), ('remote_hook.sh', '.'), ('remote_control.sh', '.'), ('remote_relay.py', '.'), ('mirrors_worker.py', '.')],
     hiddenimports=[], hookspath=[], hooksconfig={}, runtime_hooks=[],
     excludes=['tkinter', 'PySide6.QtQml', 'PySide6.QtQuick'], noarchive=False, optimize=0,
 )

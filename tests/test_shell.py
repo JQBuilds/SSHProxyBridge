@@ -90,12 +90,14 @@ source "$HOME/.config/ssh-proxy-bridge/proxy.sh"
 
 
 def test_lease_owner_and_forced_recovery(shell):
-    run, _ = shell
-    run('sh "$HOME/.config/ssh-proxy-bridge/control.sh" on owner1 17890')
+    run, base = shell
+    run('sh "$HOME/.config/ssh-proxy-bridge/control.sh" on owner1 17890 "" 41235')
+    assert (base / 'tunnel').is_file()
+    assert '41235' in (base / 'tunnel').read_text(encoding='utf-8')
     busy = run('sh "$HOME/.config/ssh-proxy-bridge/control.sh" on owner2 17891', check=False)
     assert busy.returncode == 4
     run('sh "$HOME/.config/ssh-proxy-bridge/control.sh" off owner2; test -f "$HOME/.config/ssh-proxy-bridge/state"')
-    run('sh "$HOME/.config/ssh-proxy-bridge/control.sh" off force; test ! -f "$HOME/.config/ssh-proxy-bridge/state"')
+    run('sh "$HOME/.config/ssh-proxy-bridge/control.sh" off force; test ! -f "$HOME/.config/ssh-proxy-bridge/state" && test ! -f "$HOME/.config/ssh-proxy-bridge/tunnel"')
     assert run('sh "$HOME/.config/ssh-proxy-bridge/control.sh" refresh owner1 17890', check=False).returncode == 5
 
 

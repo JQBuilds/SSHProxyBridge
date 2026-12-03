@@ -3,6 +3,16 @@
 All notable changes to SSH Proxy Bridge are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-03
+
+### Added
+- **Fixed Proxy Entry (Stable Local Loopback Relay)**: Deploys a zero-dependency per-user loopback TCP relay (`~/.config/ssh-proxy-bridge/relay.py`) listening on a permanent fixed port (`127.0.0.1:<remote_port>`, e.g. `17890`) while the underlying SSH reverse tunnel dynamically binds an ephemeral port (`127.0.0.1:0`) tracked in `~/.config/ssh-proxy-bridge/tunnel` under the 45-second lease. Long-running processes such as Antigravity `language_server` (`--persistent_mode`), VS Code / Codex extensions, and background agents no longer fail with `connection refused` or OAuth `HTTP 502` after SSH reconnects or port rotations, with automatic fallback to direct tunnel mode if `python3` is absent or the fixed port is owned by another application.
+- **Antigravity Remote Server Proxy Sync**: When "同时配置 VS Code / Codex" is enabled and `~/.antigravity-server` exists on the server, automatically syncs and safely restores `~/.antigravity-server/data/Machine/settings.json` alongside VS Code Remote SSH.
+
+### Fixed
+- **Prevent `settings.json` Blank-Line Bloat**: Fixed `vscode_proxy.patch_settings` so removing managed proxy keys removes the entire empty line cleanly instead of accumulating blank lines across repeated enable/disable cycles.
+- **Fixed `remote_port` Drift**: With Stable Relay enabled, the saved server proxy port in `profiles.json` stays fixed across reconnects instead of drifting to random ephemeral ports.
+
 ## [1.0.0] - 2026-12-03
 
 ### Added

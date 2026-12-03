@@ -164,6 +164,8 @@ $sumsContent = "$hash  $installerName`n$ymlSha256  latest.yml`n"
 - **Signature**: Unsigned (local build; verified via HTTPS GitHub Releases + ``SHA256SUMS.txt`` & ``latest.yml``)
 
 ## Highlights
+- **Fixed Proxy Entry (Stable Local Relay)**: Keeps a permanent loopback port (e.g. ``127.0.0.1:17890``) via ``~/.config/ssh-proxy-bridge/relay.py`` while the SSH reverse tunnel rotates ephemeral ports cleanly underneath — eliminating ``connection refused`` / OAuth ``HTTP 502`` errors for persistent remote processes like Antigravity ``language_server`` and VS Code / Codex without restarting them.
+- **Antigravity Remote Sync & Clean JSONC Restore**: Syncs ``~/.antigravity-server/data/Machine/settings.json`` when present alongside VS Code Remote SSH, and fixes blank-line accumulation when restoring ``settings.json``.
 - **Windows x64 NSIS Installer**: Self-contained PySide6 + Paramiko desktop application defaulting to ``D:\Program Files\SSH Proxy Bridge`` (automatic fallback to ``C:\Program Files\SSH Proxy Bridge`` when ``D:\`` is absent), with Start Menu & Desktop shortcuts, upgrade-in-place, and clean uninstaller that preserves user profiles in ``%APPDATA%\SSHProxyBridge``.
 - **Verified GitHub Releases Auto-Updater & Rollback**:
   1. Strict HTTPS host & repository allowlist (``$repoSlug``).

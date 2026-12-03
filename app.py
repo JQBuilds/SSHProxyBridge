@@ -352,9 +352,16 @@ class App(QMainWindow):
         routing_row.addWidget(self.routing_button)
         self.edit_buttons.append(self.routing_button)
         right.addLayout(routing_row)
+        self.relay_box = QCheckBox("固定代理入口（常驻进程免重启）")
+        self.relay_box.setFont(font(11.5))
+        self.relay_box.setToolTip(
+            "在服务器部署轻量级回环动态中继，对外保持固定代理端口，断线重连或更换隧道端口后 "
+            "Antigravity / VS Code / Codex 等常驻进程无需重启，彻底避免端口漂移导致的 connection refused / HTTP 502。"
+        )
+        right.addWidget(self.relay_box)
         self.vscode_box = QCheckBox("同时配置 VS Code / Codex")
         self.vscode_box.setFont(font(11.5))
-        self.vscode_box.setToolTip("开启代理时配置远程 VS Code；恢复直连或正常退出时还原。保留原设置与注释。")
+        self.vscode_box.setToolTip("开启代理时配置远程 VS Code（存在 Antigravity Remote 时同步配置）；恢复直连或正常退出时还原，保留原设置与注释。")
         right.addWidget(self.vscode_box)
         vscode_hint = label("切换后，请在远程 VS Code 中重载窗口。", 10, MUTED)
         vscode_hint.setWordWrap(True)
@@ -455,6 +462,7 @@ class App(QMainWindow):
         self.profile_id = profile.id
         self.vscode_box.setChecked(profile.vscode_proxy)
         self.routing_box.setChecked(profile.smart_routing)
+        self.relay_box.setChecked(profile.stable_relay)
         self.direct_domains = profile.direct_domains
         for key, widget in self.fields.items():
             widget.blockSignals(True)
@@ -473,6 +481,7 @@ class App(QMainWindow):
         values = {key: self.value(key).strip() for key in self.fields if key != "secret"}
         values["vscode_proxy"] = self.vscode_box.isChecked()
         values["smart_routing"] = self.routing_box.isChecked()
+        values["stable_relay"] = self.relay_box.isChecked()
         values["direct_domains"] = self.direct_domains
         try:
             for key in ("port", "proxy_port", "remote_port"): values[key] = int(values[key])
@@ -808,6 +817,7 @@ class App(QMainWindow):
         for field in self.fields.values(): field.setEnabled(free and offline)
         self.vscode_box.setEnabled(free and offline)
         self.routing_box.setEnabled(free and offline)
+        self.relay_box.setEnabled(free and offline)
         for button in self.edit_buttons: button.setEnabled(free and offline)
         self.profile_list.setEnabled(free and offline)
         self.connect_button.setEnabled(free and offline)
@@ -904,6 +914,7 @@ def main():
             try:
                 assert (ASSET_DIR / "remote_hook.sh").is_file()
                 assert (ASSET_DIR / "remote_control.sh").is_file()
+                assert (ASSET_DIR / "remote_relay.py").is_file()
                 assert (ASSET_DIR / "mirrors_worker.py").is_file()
                 app_icon = QIcon(str(ASSET_DIR / "assets" / "bridge.ico"))
                 assert not app_icon.isNull()
@@ -916,6 +927,7 @@ def main():
                 assert window.proxy_node.lamp.tone == "idle"
                 assert window.vscode_box.text() == "同时配置 VS Code / Codex"
                 assert window.routing_box.text() == "国内镜像直连"
+                assert window.relay_box.isChecked()
                 assert ".modelscope.cn" in window.direct_domains
                 assert window.mirrors_button.text() == "镜像源管理"
                 assert not window.mirrors_button.isEnabled()

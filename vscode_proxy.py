@@ -75,10 +75,30 @@ def patch_settings(text: str, updates: dict) -> str:
                     continue
                 text = text[:first[1]] + encoded + text[last[2]:]
             else:
-                spans = [(key_token[1], last[2])]
-                comma = following or previous
-                if comma:
-                    spans.append((comma[1], comma[2]))
+                prop_start, prop_end = key_token[1], last[2]
+                extra_comma = None
+                if following and "\n" not in text[prop_end:following[2]]:
+                    prop_end = following[2]
+                elif following:
+                    extra_comma = (following[1], following[2])
+                elif previous:
+                    extra_comma = (previous[1], previous[2])
+
+                line_start = text.rfind("\n", 0, prop_start) + 1
+                nl_pos = text.find("\n", prop_end)
+                line_end = nl_pos + 1 if nl_pos != -1 else len(text)
+                before_on_line = text[line_start:prop_start]
+                after_on_line = text[prop_end:nl_pos if nl_pos != -1 else len(text)]
+                if (
+                    before_on_line.strip(" \t") == ""
+                    and after_on_line.strip(" \t\r") == ""
+                    and nl_pos != -1
+                ):
+                    spans = [(line_start, line_end)]
+                else:
+                    spans = [(prop_start, prop_end)]
+                if extra_comma:
+                    spans.append(extra_comma)
                 for start, end in sorted(spans, reverse=True):
                     text = text[:start] + text[end:]
         elif present:
@@ -108,10 +128,22 @@ def patch_settings(text: str, updates: dict) -> str:
 class RemoteVSCodeProxy:
     """An ownership journal allows cleanup after reconnect without losing user edits."""
 
-    def __init__(self, sftp, home: str, base: str, token: str):
+    def __init__(
+        self,
+        sftp,
+        home: str,
+        base: str,
+        token: str,
+        *,
+        server_dir: str = ".vscode-server",
+        journal_name: str = "vscode-proxy.json",
+        require_server_dir: bool = False,
+    ):
         self.sftp, self.token = sftp, token
-        self.settings = posixpath.join(home, ".vscode-server", "data", "Machine", "settings.json")
-        self.journal = posixpath.join(base, "vscode-proxy.json")
+        self.server_root = posixpath.join(home, server_dir)
+        self.require_server_dir = require_server_dir
+        self.settings = posixpath.join(self.server_root, "data", "Machine", "settings.json")
+        self.journal = posixpath.join(base, journal_name)
 
     def _read(self, path):
         try:
@@ -147,6 +179,11 @@ class RemoteVSCodeProxy:
 
     def apply(self, port: int, direct_domains: str = ""):
         # The bridge has already acquired the remote lease before calling this.
+        if self.require_server_dir:
+            try:
+                self.sftp.stat(self.server_root)
+            except FileNotFoundError:
+                return False
         self.restore(force=True)
         original = self._read(self.settings)
         text = original.decode("utf-8") if original is not None else "{}\n"

@@ -62,14 +62,14 @@ $scanScript | & $py -
 if ($LASTEXITCODE -ne 0) { throw 'Pre-upload security scan failed!' }
 
 Write-Host "=== 2. Push Git Branch & Tag ($tag) ==="
-git -c credential.helper= -c 'credential.helper=!"C:/Program Files/GitHub CLI/gh.exe" auth git-credential' push -u origin main
+git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push -u origin main
 if ($LASTEXITCODE -ne 0) { throw 'git push main failed' }
 
 $existingTag = git tag -l $tag
 if (-not $existingTag) {
   git tag -a $tag -m "SSH Proxy Bridge $tag"
 }
-git -c credential.helper= -c 'credential.helper=!"C:/Program Files/GitHub CLI/gh.exe" auth git-credential' push origin $tag
+git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin $tag
 if ($LASTEXITCODE -ne 0) { throw "git push tag $tag failed" }
 
 Write-Host "=== 3. Publish GitHub Release ($Repo @ $tag) ==="

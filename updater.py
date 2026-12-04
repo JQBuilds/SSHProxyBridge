@@ -5,9 +5,11 @@ import base64
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -35,8 +37,46 @@ ALLOWED_HTTPS_HOSTS = frozenset({
 })
 
 INSTALLER_NAME_RE = re.compile(r"^SSHProxyBridge-Setup-.*-x64\.exe$", re.IGNORECASE)
+MAC_INSTALLER_RE = re.compile(r"^SSHProxyBridge-.*-macOS-.*\.dmg$", re.IGNORECASE)
 SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$")
 CHECKSUM_LINE_RE = re.compile(r"^([a-fA-F0-9]{64})\s+\*?(.+)$")
+
+
+def _platform_installer_re(platform_name: str | None = None) -> re.Pattern[str]:
+    plat = platform_name or sys.platform
+    return MAC_INSTALLER_RE if plat == "darwin" else INSTALLER_NAME_RE
+
+
+def _pick_installer_asset(assets: list[dict], platform_name: str | None = None, machine: str | None = None) -> dict | None:
+    plat = platform_name or sys.platform
+    arch = (machine or platform.machine() or "").lower()
+    pattern = _platform_installer_re(plat)
+    matches = [
+        a for a in assets
+        if isinstance(a, dict) and isinstance(a.get("name"), str) and pattern.match(a["name"])
+    ]
+    if not matches:
+        return None
+    if plat == "darwin" and len(matches) > 1:
+        want = "arm64" if "arm" in arch or "aarch64" in arch else "x64"
+        for item in matches:
+            if want in item["name"].lower():
+                return item
+    return matches[0]
+
+
+def _pick_metadata_assets(assets: list[dict], installer_name: str, platform_name: str | None = None) -> tuple[dict | None, dict | None]:
+    plat = platform_name or sys.platform
+    if plat == "darwin":
+        arch_tag = "arm64" if "arm64" in installer_name.lower() else ("x64" if "x64" in installer_name.lower() else "")
+        sha_candidates = [f"SHA256SUMS-macos-{arch_tag}.txt", "SHA256SUMS-macos.txt", "SHA256SUMS.txt"] if arch_tag else ["SHA256SUMS-macos.txt", "SHA256SUMS.txt"]
+        yml_candidates = [f"latest-mac-{arch_tag}.yml", "latest-mac.yml"] if arch_tag else ["latest-mac.yml"]
+    else:
+        sha_candidates = ["SHA256SUMS.txt"]
+        yml_candidates = ["latest.yml"]
+    sha_asset = next((a for name in sha_candidates for a in assets if isinstance(a, dict) and a.get("name") == name), None)
+    yml_asset = next((a for name in yml_candidates for a in assets if isinstance(a, dict) and a.get("name") == name), None)
+    return sha_asset, yml_asset
 
 
 def _utc_now() -> str:
@@ -365,8 +405,9 @@ def check_authenticode_signature(file_path: Path | str, trusted_publisher: str =
         return {"signed": False, "status": "Unknown", "statusMessage": "无法读取 Windows 签名信息", "subject": "", "trusted": False}
 
 
-def scan_local_releases(rel_dir: Path, current_version: str = APP_VERSION) -> list[dict]:
+def scan_local_releases(rel_dir: Path, current_version: str = APP_VERSION, platform_name: str | None = None) -> list[dict]:
     entries: list[dict] = []
+    pattern = _platform_installer_re(platform_name)
     if rel_dir and rel_dir.is_dir():
         try:
             for item in rel_dir.iterdir():
@@ -375,7 +416,7 @@ def scan_local_releases(rel_dir: Path, current_version: str = APP_VERSION) -> li
                 parsed = parse_semver(item.name)
                 if not parsed:
                     continue
-                installer = next((f for f in item.iterdir() if f.is_file() and INSTALLER_NAME_RE.match(f.name)), None)
+                installer = next((f for f in item.iterdir() if f.is_file() and pattern.match(f.name)), None)
                 if not installer:
                     continue
                 cmp_val = compare_semver(parsed["normalized"], current_version)
@@ -404,9 +445,11 @@ def check_updates(
     online: bool = True,
     mock_api_url: str = "",
     allow_loopback_mock: bool = False,
+    platform_name: str | None = None,
+    machine: str | None = None,
 ) -> dict:
     rel_dir = releases_dir(app_dir)
-    local_releases = scan_local_releases(rel_dir, current_version)
+    local_releases = scan_local_releases(rel_dir, current_version, platform_name=platform_name)
     use_mock = bool(allow_loopback_mock and mock_api_url)
     api_url = mock_api_url if use_mock else GITHUB_RELEASES_API
 
@@ -435,10 +478,7 @@ def check_updates(
                 if not ver:
                     continue
                 assets = rel.get("assets") if isinstance(rel.get("assets"), list) else []
-                installer_asset = next(
-                    (a for a in assets if isinstance(a, dict) and isinstance(a.get("name"), str) and INSTALLER_NAME_RE.match(a["name"])),
-                    None,
-                )
+                installer_asset = _pick_installer_asset(assets, platform_name=platform_name, machine=machine)
                 if not installer_asset or not isinstance(installer_asset.get("browser_download_url"), str):
                     continue
                 assert_trusted_url(
@@ -446,8 +486,9 @@ def check_updates(
                     must_match_repo_prefix=not use_mock,
                     allow_loopback_mock=use_mock,
                 )
-                sha256_asset = next((a for a in assets if isinstance(a, dict) and a.get("name") == "SHA256SUMS.txt"), None)
-                latest_yml_asset = next((a for a in assets if isinstance(a, dict) and a.get("name") == "latest.yml"), None)
+                sha256_asset, latest_yml_asset = _pick_metadata_assets(
+                    assets, installer_asset["name"], platform_name=platform_name
+                )
                 candidates.append({
                     "version": ver["normalized"],
                     "tag": str(rel.get("tag_name")),
@@ -646,14 +687,24 @@ def verify_local_installer(file_path: Path | str, trusted_publisher: str = "") -
     resolved = Path(file_path).resolve()
     if not resolved.is_file():
         raise FileNotFoundError("所选安装包文件不存在。")
-    if resolved.suffix.lower() != ".exe":
-        raise ValueError("请选择 Windows 安装包（.exe）。")
+    allowed_exts = (".dmg", ".pkg") if sys.platform == "darwin" else (".exe",)
+    if resolved.suffix.lower() not in allowed_exts:
+        raise ValueError(f"请选择有效的安装包（{' / '.join(allowed_exts)}）。")
     hashes = compute_file_hashes(resolved)
     file_name = resolved.name
     parent = resolved.parent
-    expected_sha256 = parse_checksum_file(parent / "SHA256SUMS.txt", file_name)
-    latest_yml_path = parent / "latest.yml"
-    latest_meta = parse_latest_yml(latest_yml_path.read_text(encoding="utf-8")) if latest_yml_path.is_file() else None
+    expected_sha256 = None
+    for sums_name in ("SHA256SUMS.txt", "SHA256SUMS-macos.txt", "SHA256SUMS-macos-arm64.txt", "SHA256SUMS-macos-x64.txt"):
+        expected_sha256 = parse_checksum_file(parent / sums_name, file_name)
+        if expected_sha256:
+            break
+    latest_meta = None
+    for yml_name in ("latest.yml", "latest-mac.yml", "latest-mac-arm64.yml", "latest-mac-x64.yml"):
+        yml_path = parent / yml_name
+        if yml_path.is_file():
+            latest_meta = parse_latest_yml(yml_path.read_text(encoding="utf-8-sig"))
+            if latest_meta:
+                break
     expected_sha512 = (
         latest_meta["sha512"]
         if (latest_meta and (not latest_meta.get("fileName") or latest_meta["fileName"].lower() == file_name.lower()))
@@ -766,7 +817,8 @@ def launch_verified_installer(
     launcher: Callable[[Path], None] | None = None,
 ) -> dict:
     resolved = Path(installer_path).resolve()
-    if not resolved.is_file() or resolved.suffix.lower() != ".exe":
+    allowed_exts = (".dmg", ".pkg") if sys.platform == "darwin" else (".exe",)
+    if not resolved.is_file() or resolved.suffix.lower() not in allowed_exts:
         raise ValueError("安装包文件无效，无法启动安装程序。")
     backup_dir = backup_user_config(app_dir, reason="pre-update")
     tx = write_update_transaction(app_dir, {
@@ -782,6 +834,8 @@ def launch_verified_installer(
         launcher(resolved)
     elif os.name == "nt":
         os.startfile(str(resolved))
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(resolved)], start_new_session=True)
     else:
         subprocess.Popen([str(resolved)], start_new_session=True)
     return tx

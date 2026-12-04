@@ -1,9 +1,11 @@
 # SSH Proxy Bridge · 远程代理开关
 
-Windows 桌面工具，让 Linux 服务器通过 SSH 反向隧道使用本机的 HTTP / Mixed 代理。
-可以配合 VS Code、Cursor、终端或其他远程工具使用。它会建立自己的 SSH 连接。
+跨平台（Windows & macOS）桌面工具，让 Linux 服务器通过 SSH 反向隧道使用本机的 HTTP / Mixed 代理。
+可以配合 VS Code、Cursor、Antigravity、Codex、终端或其他远程工具使用。它会建立自己的 SSH 连接。
 
-界面使用浅色圆角布局，Windows 11 支持时启用系统 Acrylic 毛玻璃背景。中文字体为宋体，英文与数字为 Times New Roman。原有服务器配置继续保留。
+界面采用浅色 / 深色 / 跟随系统三模式圆角毛玻璃布局（Windows 11 支持明暗 DWM Acrylic，macOS 支持原生字体回退），内置中英双语实时切换、设置中心、开机自启与顶部实时转发速率波形监控。原有服务器配置继续保留。
+
+- **macOS 安装与打包说明**：详见 [docs/INSTALL_MACOS.md](docs/INSTALL_MACOS.md)（支持 Apple Silicon `arm64` 与 Intel `x64` `.dmg` 安装包，GitHub Actions 在发版时自动构建并上传至 GitHub Releases）。
 
 应用采用「回链」Logo：交叠的隧道与向左回折的箭头表达 SSH 反向连接。窗口标题栏使用透明标志，程序、任务栏和托盘使用浅色圆角底，兼顾深浅色系统背景。Windows 图标包含 16–256 像素的九档尺寸，适配不同缩放比例。源图与设计提示词位于 `assets/branding/`，运行 `tools/Build-Logo.ps1` 可重新生成应用图标。
 

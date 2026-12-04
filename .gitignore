@@ -12,6 +12,7 @@ build-info.json
 *.spec
 !bridge_app.spec
 !bridge_installer.spec
+!bridge_macos.spec
 *.exe
 *.zip
 *.log

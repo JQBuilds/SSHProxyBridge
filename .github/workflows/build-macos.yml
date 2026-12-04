@@ -1,0 +1,87 @@
+name: Build & Publish macOS Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach macOS DMG assets to (e.g. v1.2.0)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-14
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -r requirements.txt "pyinstaller>=6,<7" pytest
+
+      - name: Run unit tests on macOS
+        run: |
+          python3 -m pytest -q tests/test_updater.py tests/test_relay.py tests/test_routing.py tests/test_vscode_proxy.py tests/test_profiles.py tests/test_shell.py
+
+      - name: Build macOS .app and .dmg
+        run: |
+          chmod +x scripts/build-macos.sh
+          bash scripts/build-macos.sh
+
+      - name: Upload DMG artifact to workflow run
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}-release
+          path: releases/v*/*
+
+      - name: Attach macOS assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event.inputs.tag }}"
+          if [[ -z "$TAG" && "${{ github.ref_type }}" == "tag" ]]; then
+            TAG="${{ github.ref_name }}"
+          fi
+          if [[ -z "$TAG" ]]; then
+            echo "No release tag specified; skipping GitHub Release upload."
+            exit 0
+          fi
+          VER="${TAG#v}"
+          REL_DIR="releases/v${VER}"
+          # Wait briefly if the Windows release script is still creating the release object.
+          for i in $(seq 1 12); do
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              break
+            fi
+            sleep 5
+          done
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "SSH Proxy Bridge ${TAG}" --notes "Automated macOS release assets for ${TAG}."
+          fi
+          gh release upload "$TAG" \
+            "${REL_DIR}/SSHProxyBridge-${VER}-macOS-${{ matrix.arch }}.dmg" \
+            "${REL_DIR}/latest-mac-${{ matrix.arch }}.yml" \
+            "${REL_DIR}/SHA256SUMS-macos-${{ matrix.arch }}.txt" \
+            --clobber

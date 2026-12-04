@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "SSH Proxy Bridge"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.2.0"
 GITHUB_OWNER = "JQBuilds"
 GITHUB_REPO = "SSHProxyBridge"
 GITHUB_REPO_SLUG = f"{GITHUB_OWNER}/{GITHUB_REPO}"

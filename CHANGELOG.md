@@ -3,6 +3,17 @@
 All notable changes to SSH Proxy Bridge are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-04
+
+### Added
+- **Auto-Start on Login**: Cross-platform login startup toggle in Settings (`HKCU\...\Run` on Windows, `~/Library/LaunchAgents/com.jqbuilds.sshproxybridge.plist` on macOS) launching quietly to the tray with `--minimized`.
+- **Unified Settings Center (`Ctrl+,` / `Cmd+,`)**: Dedicated in-app Settings view with 4 clean tabs — **General & Appearance** (auto-start, live Simplified Chinese / English language switching, Light / Dark / System theme with Windows 11 Light/Dark Acrylic), **Proxy & Editors** (Direct China Mirrors + Split Rules, Fixed Proxy Entry, VS Code / Codex / Antigravity sync), **Mirror Manager**, and **About & Updates**.
+- **Live Throughput & Connection Telemetry**: Upgraded top connection status bar with real-time upload/download speed (`↑ KB/s`, `↓ KB/s`), rolling 30-second live speed sparkline micro-chart, active forwarded stream count, cumulative traffic, uptime, and fixed-entry tunnel mode badge.
+- **macOS Support & Automated Releases**: Cross-platform macOS paths (`~/Library/Application Support/SSHProxyBridge`), native macOS font fallback (`SF Pro Text` / `PingFang SC`), `.dmg` auto-updater asset matching (Apple Silicon `arm64` & Intel `x64`), PyInstaller `bridge_macos.spec`, `scripts/build-macos.sh`, GitHub Actions macOS DMG release workflow (`.github/workflows/build-macos.yml`), and complete [macOS Installation Guide](docs/INSTALL_MACOS.md).
+
+### Changed
+- **Refined Main Dashboard Layout**: Moved advanced proxy toggle checkboxes and Mirror Manager into the Settings Center while displaying compact active-policy pills on the Proxy card, eliminating vertical overflow and title clipping at `1040×660`.
+
 ## [1.1.0] - 2026-12-03
 
 ### Added

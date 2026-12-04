@@ -21,7 +21,15 @@ import paramiko
 from vscode_proxy import RemoteVSCodeProxy
 from routing import DEFAULT_DIRECT_DOMAINS, normalize_domains
 
-APP_DIR = Path(os.environ.get("APPDATA", str(Path.home() / ".config"))) / "SSHProxyBridge"
+def _default_app_dir() -> Path:
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "SSHProxyBridge"
+    if os.name == "nt":
+        return Path(os.environ.get("APPDATA", str(Path.home() / ".config"))) / "SSHProxyBridge"
+    return Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "SSHProxyBridge"
+
+
+APP_DIR = _default_app_dir()
 ASSET_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
 START = "# >>> SSH Proxy Bridge >>>"
 END = "# <<< SSH Proxy Bridge <<<"
@@ -188,6 +196,7 @@ class Bridge:
         self.relay_active = False
         self.streams: set = set()
         self.stream_lock = threading.Lock()
+        self.active_relays = 0
         self.bytes_up = self.bytes_down = 0
         self.started = 0.0
         # Session-only credentials support reconnect; never written to profiles.
@@ -600,6 +609,7 @@ class Bridge:
 
     def _relay(self, channel):
         local = None
+        counted = False
         try:
             local = socket.create_connection((self.profile.proxy_host, self.profile.proxy_port), timeout=5)
             local.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -611,6 +621,8 @@ class Bridge:
                 if not self.forwarding:
                     return
                 self.streams.add(local)
+                self.active_relays += 1
+                counted = True
             my_client = self.client
             # Independent pumps preserve TCP half-close (used by some clients).
             def pump(source, target, direction):
@@ -651,6 +663,8 @@ class Bridge:
                 self.streams.discard(channel)
                 if local:
                     self.streams.discard(local)
+                if counted:
+                    self.active_relays = max(0, self.active_relays - 1)
 
     def _close_streams(self):
         with self.stream_lock:

@@ -217,13 +217,24 @@ def test_mixed_script_uses_requested_fonts(qt):
 def test_main_controls_remain_visible_at_small_window(window, qt, size):
     window.resize(*size)
     qt.processEvents()
-    for control in [window.connect_button, window.disable_button, window.sync_button, window.log_text]:
+    for control in [
+        window.connect_button,
+        window.disable_button,
+        window.sync_button,
+        window.log_text,
+        window.speed_up_label,
+        window.speed_down_label,
+        window.sparkline,
+        window.ssh_card_title,
+        window.proxy_card_title,
+    ]:
         rect = control.rect()
         top = control.mapTo(window, rect.topLeft())
         bottom = control.mapTo(window, rect.bottomRight())
         assert window.rect().contains(top) and window.rect().contains(bottom)
     assert not any("WINDOWS  →" in item.text() for item in window.findChildren(QLabel))
-    window.form_scroll.ensureWidgetVisible(window.vscode_box)
+    window.open_settings(1)
     qt.processEvents()
-    point = window.vscode_box.mapTo(window.form_scroll.viewport(), window.vscode_box.rect().center())
-    assert window.form_scroll.viewport().rect().contains(point)
+    assert window.vscode_box.isVisible() and window.routing_box.isVisible() and window.relay_box.isVisible()
+    window.show_dashboard()
+    qt.processEvents()

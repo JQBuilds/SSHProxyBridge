@@ -1,6 +1,7 @@
 """Glass-styled Update & About dialog for SSH Proxy Bridge."""
 from __future__ import annotations
 
+import sys
 import threading
 import webbrowser
 from pathlib import Path
@@ -332,11 +333,12 @@ class UpdateDialog(QDialog):
     def select_local_installer(self):
         if self.busy:
             return
+        file_filter = "macOS 安装包 (*.dmg *.pkg)" if sys.platform == "darwin" else "Windows 安装包 (*.exe)"
         file_path, _ = QFileDialog.getOpenFileName(
             self,
             "选择本地安装包",
             str(self.app_dir),
-            "Windows 安装包 (*.exe)",
+            file_filter,
         )
         if not file_path:
             return

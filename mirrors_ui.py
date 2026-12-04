@@ -39,7 +39,10 @@ class MirrorDialog(QDialog):
         self.resize(1000, 790)
         self.setMinimumSize(820, 620)
         self.setFont(font(11))
-        self.setStyleSheet('QDialog { background: #F6F7F4; } QTabWidget::pane { border: 1px solid #DDE2D7; }')
+        if parent is not None and getattr(parent, 'active_theme', 'light') == 'dark':
+            self.setStyleSheet('QDialog { background: #202320; color: #ECEEE9; } QTabWidget::pane { border: 1px solid #454D42; }')
+        else:
+            self.setStyleSheet('QDialog { background: #F6F7F4; } QTabWidget::pane { border: 1px solid #DDE2D7; }')
         self.results = Results(self)
         self.results.completed.connect(self.completed)
         layout = QVBoxLayout(self)
